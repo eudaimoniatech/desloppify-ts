@@ -84,13 +84,22 @@ def _find_external_test_files(
     project_root = get_project_root_fn()
     test_dirs = lang.external_test_dirs or ["tests", "test"]
     exts = tuple(lang.test_file_extensions or lang.extensions)
-    for test_dir in test_dirs:
-        directory = project_root / test_dir
+    roots = [project_root]
+    for parent in path_root.parents:
+        if parent == project_root or not parent.is_relative_to(project_root):
+            break
+        if (parent / "package.json").is_file():
+            roots.append(parent)
+            break
+    for directory in (root / name for root in roots for name in test_dirs):
         if not directory.is_dir():
             continue
         if directory.resolve().is_relative_to(path_root):
             continue
-        for root, _, files in os.walk(directory):
+        for root, dirs, files in os.walk(directory):
+            dirs[:] = [
+                d for d in dirs if d not in {"node_modules", "dist", "coverage", ".git"}
+            ]
             for filename in files:
                 if any(filename.endswith(ext) for ext in exts):
                     extra.add(os.path.join(root, filename))

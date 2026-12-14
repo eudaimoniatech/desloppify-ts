@@ -210,6 +210,12 @@ class _Scan:
             args = arguments.named_children if arguments is not None else []
             first = args[0] if args else None
             if function.type != "import" or first is None or first.type != "string":
+                if (
+                    filepath not in self.scanned
+                    and first is not None
+                    and first.type == "string"
+                ):
+                    self._script_load(parsed, call, string_value(parsed, first))
                 self._whole_module_call(call, filepath)
                 continue
             starts.add(call.start_byte)
@@ -225,6 +231,40 @@ class _Scan:
                 self.usage.reached.add(target)
                 self.usage.seeds.update((target, name) for name in names)
         return starts
+
+    def _script_load(self, parsed, call, specifier: str) -> None:
+        """External tooling may load a source module by its project-relative filename."""
+        if not specifier.endswith((".js", ".ts", ".mjs", ".cjs", ".vue")):
+            return
+        if Path(specifier).is_absolute() or ".." in Path(specifier).parts:
+            return
+        target = str(get_project_root() / specifier)
+        if target not in self.scanned:
+            return
+        names = _destructured_names(parsed, call)
+        if names is None:
+            parent = call.parent
+            if parent.type == "await_expression":
+                parent = parent.parent
+            if parent.type != "variable_declarator":
+                return
+            binding = parent.child_by_field_name("name")
+            if binding is None or binding.type != "identifier":
+                return
+            names = []
+            for member in descendants(parent.parent.parent, {"member_expression"}):
+                obj = member.child_by_field_name("object")
+                prop = member.child_by_field_name("property")
+                if (
+                    obj is not None
+                    and prop is not None
+                    and member.start_byte > call.end_byte
+                    and parsed.text(obj) == parsed.text(binding)
+                ):
+                    names.append(parsed.text(prop))
+        if names:
+            self.usage.reached.add(target)
+            self.usage.seeds.update((target, name) for name in names)
 
     def _whole_module_call(self, call, filepath: str) -> None:
         refs: list[refs_mod.ImportRef] = []
@@ -376,6 +416,11 @@ def _candidates(filepath: str) -> tuple[list[dict], dict[str, str]]:
     parsed = parsed_file(filepath)
     if parsed is None:
         return [], {}
+    references: dict[str, list[int]] = {}
+    for ref in descendants(
+        parsed.root, {"identifier", "shorthand_property_identifier"}
+    ):
+        references.setdefault(parsed.text(ref), []).append(ref.start_byte)
     imported = {
         binding.local
         for info in imports(parsed)
@@ -408,6 +453,10 @@ def _candidates(filepath: str) -> tuple[list[dict], dict[str, str]]:
                 {
                     "file": rel(filepath),
                     "name": binding.exported,
+                    "local_reference": any(
+                        pos < node.start_byte or pos >= node.end_byte
+                        for pos in references.get(binding.name, ())
+                    ),
                     "line": info.line,
                     "kind": "type" if is_type or binding.type_only else "export",
                 }
@@ -438,6 +487,20 @@ def _dead_in_module(
                 live.add(name)
                 changed = True
     return [c for c in pending if c["name"] not in live]
+
+
+def external_script_references(path: Path) -> set[tuple[str, str]]:
+    """Named references from tools Knip may not include in its entry points."""
+    scan = _Scan(path, None)
+    for module in scan.project_modules:
+        if module in scan.scanned or "scripts" not in Path(module).parts:
+            continue
+        scan.collect_module(module)
+    return {
+        (rel(module), name)
+        for module, name in scan.usage.seeds
+        if module in scan.scanned
+    }
 
 
 def detect_dead_exports_fallback(path: Path, zone_map=None) -> list[dict] | None:
@@ -494,4 +557,4 @@ def detect_dead_exports_fallback(path: Path, zone_map=None) -> list[dict] | None
     return dead
 
 
-__all__ = ["detect_dead_exports_fallback"]
+__all__ = ["detect_dead_exports_fallback", "external_script_references"]

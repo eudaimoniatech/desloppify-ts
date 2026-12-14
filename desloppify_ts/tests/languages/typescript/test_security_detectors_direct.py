@@ -147,3 +147,15 @@ def test_line_checks_report_expected_security_kinds() -> None:
     ]
     jwt_issues = _line_issues(jwt_lines, 2, "src/auth.ts", "/src/auth.ts")
     assert "unverified_jwt_decode" in _kinds(jwt_issues)
+
+
+def test_computed_roundtrip_preserves_warnings_for_untrusted_input():
+    source = SourceText(
+        "const data = computed(() => JSON.stringify(rows || []));\n"
+        "const copy = computed(() => JSON.parse(data.value));\n"
+        "const remote = computed(() => JSON.stringify(rows) || getInput());\n"
+        "JSON.parse(remote.value);\n"
+    )
+    entries = []
+    file_checks_mod._check_json_parse_unguarded("Editor.vue", source, entries)
+    assert [item["detail"]["line"] for item in entries] == [4]

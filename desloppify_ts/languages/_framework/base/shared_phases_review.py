@@ -59,7 +59,7 @@ logger = logging.getLogger(__name__)
 detect_security_issues = _detect_security_issues_default
 
 # Bump when a cached detector's output changes for the same files.
-_DETECTOR_CACHE_VERSION = 5
+_DETECTOR_CACHE_VERSION = 6
 _PREFETCH_ATTR = "_shared_review_prefetch_futures"
 _FUNCTION_CACHE_ATTR = "_shared_review_function_cache"
 _PREFETCH_BOILERPLATE_KEY = "boilerplate"
@@ -225,20 +225,6 @@ def _package_manifests(scan_root: Path, files: list[str]) -> list[str]:
                 manifests.add(str(manifest))
                 break
     return sorted(manifests)
-
-
-def _package_scope_fn(scan_root: Path) -> Callable[[str], str]:
-    """Map a file to the directory of its nearest package.json ("" if none)."""
-    by_dir: dict[Path, str] = {}
-
-    def scope(filepath: str) -> str:
-        directory = _resolve_detector_file_path(scan_root, filepath).parent
-        if directory not in by_dir:
-            manifest = _package_manifests(scan_root, [filepath])
-            by_dir[directory] = str(Path(manifest[0]).parent) if manifest else ""
-        return by_dir[directory]
-
-    return scope
 
 
 def _resolve_detector_file_path(scan_root: Path, filepath: str) -> Path:
@@ -546,6 +532,7 @@ def phase_boilerplate_duplication(
 
     issues: list[Issue] = []
     for entry in entries:
+        category = entry.get("category", "unknown")
         locations = entry["locations"]
         first = locations[0]
         loc_preview = ", ".join(
@@ -561,12 +548,13 @@ def phase_boilerplate_duplication(
                 tier=3,
                 confidence="medium",
                 summary=(
-                    f"Boilerplate block repeated across {entry['distinct_files']} files "
+                    f"Boilerplate ({category}) repeated across {entry['distinct_files']} files "
                     f"(window {entry['window_size']} lines): {loc_preview}"
                 ),
                 detail={
                     "distinct_files": entry["distinct_files"],
                     "window_size": entry["window_size"],
+                    "category": category,
                     "locations": locations,
                     "sample": entry["sample"],
                 },
@@ -816,8 +804,9 @@ def phase_signature(
     if not functions:
         return issues, potentials
 
+    # Helpers sharing a name across independent feature directories need not share an API.
     entries, _total = detect_signature_variance(
-        functions, min_occurrences=3, scope_of=_package_scope_fn(path)
+        functions, min_occurrences=3, scope_of=lambda file: str(Path(file).parent)
     )
     for entry in entries:
         issues.append(

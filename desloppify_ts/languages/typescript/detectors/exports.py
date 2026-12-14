@@ -15,10 +15,12 @@ from desloppify_ts.base.discovery.source import find_ts_and_js_files
 from desloppify_ts.base.output.terminal import colorize, print_table
 from desloppify_ts.languages._framework.base.types import DetectorCoverageStatus
 from desloppify_ts.languages.typescript.detectors.deps.public_api import (
+    ALL_NAMES,
     public_export_names,
 )
 from desloppify_ts.languages.typescript.detectors.exports_fallback import (
     detect_dead_exports_fallback,
+    external_script_references,
 )
 from desloppify_ts.languages.typescript.detectors.knip_adapter import (
     detect_with_knip_result,
@@ -129,6 +131,17 @@ def detect_dead_exports_result(
         fallback = drop_vendored_ui(drop_public_api(path, fallback))
         return fallback, max(len(fallback), _count_exports(path)), coverage
     entries = drop_vendored_ui(drop_public_api(path, entries))
+    if entries:
+        referenced = external_script_references(path)
+        entries = [
+            entry
+            for entry in entries
+            if entry.get("kind") == "duplicate"
+            or (
+                (entry["file"], entry["name"]) not in referenced
+                and (entry["file"], ALL_NAMES) not in referenced
+            )
+        ]
     return entries, max(len(entries), _count_exports(path)), None
 
 

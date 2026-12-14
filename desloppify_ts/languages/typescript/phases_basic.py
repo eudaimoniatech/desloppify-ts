@@ -211,8 +211,8 @@ def phase_tsconfig_health(
 
 
 _EXPORT_SUMMARIES = {
-    "type": "Dead export: {name}",
-    "export": "Dead export: {name}",
+    "type": "Type export without detected import: {name}",
+    "export": "Export without detected import: {name}",
     "enum_member": "Unused enum member: {name}",
     "duplicate": "Duplicate export: {names}",
 }
@@ -238,6 +238,9 @@ def phase_exports(
         if fallback:
             # No Knip: found by the import check, which can't see every use.
             detail["source"] = "fallback"
+            if entry.get("local_reference"):
+                detail["local_reference"] = True
+                summary = "Export without detected import: {name} (referenced inside its module)"
         results.append(
             make_issue(
                 "exports",

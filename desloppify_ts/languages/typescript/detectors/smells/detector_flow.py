@@ -93,6 +93,28 @@ def _functions(ctx) -> list[_Function]:
     return _LAST[1]
 
 
+def _reassigned_callback(parsed: ParsedSource, node) -> bool:
+    declaration = node.parent
+    if declaration is None or declaration.type != "variable_declarator":
+        return False
+    statement = declaration.parent
+    if statement is None or statement.children[0].type not in {"let", "var"}:
+        return False
+    name = declaration.child_by_field_name("name")
+    if name is None or name.type != "identifier":
+        return False
+    for assignment in descendants(statement.parent, {"assignment_expression"}):
+        left = assignment.child_by_field_name("left")
+        if (
+            assignment.start_byte > node.end_byte
+            and left is not None
+            and left.type == "identifier"
+            and parsed.text(left) == parsed.text(name)
+        ):
+            return True
+    return False
+
+
 def _functions_tree(parsed: ParsedSource) -> list[_Function]:
     found = []
     found_definitions = definitions(parsed)
@@ -126,7 +148,12 @@ def _functions_tree(parsed: ParsedSource) -> list[_Function]:
                 # Parameter properties need a constructor; decorated members
                 # are framework hooks.
                 stub_exempt=(info.kind == "method" and info.name == "constructor")
-                or _decorated(info.node),
+                or _decorated(info.node)
+                or (
+                    block
+                    and not body.named_child_count
+                    and _reassigned_callback(parsed, info.node)
+                ),
                 object_member=definition.object_member,
                 returns_promise=quiet_async and _returns_promise(body, block),
                 fills_contract=quiet_async and _fills_contract(info.node),

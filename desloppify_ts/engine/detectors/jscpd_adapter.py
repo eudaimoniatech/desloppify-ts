@@ -60,7 +60,11 @@ def _report_name_path(scan_root: Path, name: str) -> Path | None:
     """
     if not name:
         return None
-    candidate = Path(name.replace("\\", "/"))
+    name = name.replace("\\", "/")
+    # jscpd can return extended Windows paths while the scan root uses a normal drive or UNC path.
+    if os.name == "nt" and name.startswith("//?/"):
+        name = "//" + name[8:] if name[4:8].upper() == "UNC/" else name[4:]
+    candidate = Path(name)
     if not candidate.is_absolute():
         candidate = scan_root / candidate
     if not candidate.exists() and ":" in candidate.name:
@@ -292,8 +296,17 @@ def _parse_jscpd_report(
         fragment = dup.get("fragment", "")
         if not _repeats_logic(fragment):
             continue
+        language = str(dup.get("format") or "unknown").lower()
+        if language in {"css", "scss", "less", "sass", "stylus"}:
+            category = "style"
+        elif language in {"html", "xml", "vue", "pug"}:
+            category = "template"
+        elif language in {"javascript", "typescript", "jsx", "tsx"}:
+            category = "script"
+        else:
+            category = language
         fragment_key = hashlib.sha256(
-            fragment.strip()[:200].encode("utf-8", errors="replace")
+            (category + "\n" + fragment.strip()[:200]).encode("utf-8", errors="replace")
         ).hexdigest()[:16]
 
         first = dup.get("firstFile", {})
@@ -318,6 +331,7 @@ def _parse_jscpd_report(
                 "id": fragment_key,
                 "lines": lines,
                 "fragment": fragment,
+                "category": category,
                 "files": {},
             }
 
@@ -346,6 +360,7 @@ def _parse_jscpd_report(
                 "id": cluster["id"],
                 "distinct_files": len(files),
                 "window_size": cluster["lines"],
+                "category": cluster["category"],
                 "locations": locations,
                 "sample": cluster["fragment"].splitlines()[:4],
             }

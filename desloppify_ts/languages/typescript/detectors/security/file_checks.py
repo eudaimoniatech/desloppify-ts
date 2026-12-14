@@ -127,6 +127,39 @@ def _is_in_try_scope(lines: list[str], target_line: int) -> bool:
     return False
 
 
+def _computed_json_roundtrip(source: SourceText, index: int, start: int) -> bool:
+    """A read-only Vue computed immediately serializes the value parsed here."""
+    if index == 0:
+        return False
+    call = source.code_lines[index][start:]
+    match = re.match(r"JSON\.parse\s*\(\s*([\w$]+)\.value\s*\)", call)
+    if not match or call.count("JSON.parse") != 1:
+        return False
+    name = re.escape(match[1])
+    if not re.fullmatch(
+        rf"\s*const\s+{name}\s*=\s*computed\(\s*\(\s*\)\s*=>\s*JSON\.stringify\([^;]*\)\s*\);?\s*",
+        source.code_lines[index - 1],
+    ):
+        return False
+    # A fallback or other expression after stringify could still supply arbitrary input.
+    from desloppify_ts.languages.typescript.syntax.tree import parse_text
+
+    parsed = parse_text(source.lines[index - 1], "computed.ts")
+    if parsed is None or parsed.root.has_error:
+        return False
+    declaration = parsed.root.named_children[0].named_children[0]
+    value = declaration.child_by_field_name("value")
+    args = value.child_by_field_name("arguments") if value is not None else None
+    if args is None or len(args.named_children) != 1:
+        return False
+    body = args.named_children[0].child_by_field_name("body")
+    return (
+        body is not None
+        and body.type == "call_expression"
+        and parsed.text(body).startswith("JSON.stringify(")
+    )
+
+
 def _check_json_parse_unguarded(
     filepath: str,
     source: SourceText,
@@ -135,7 +168,9 @@ def _check_json_parse_unguarded(
     """Check for JSON.parse calls in code that aren't inside a try block."""
     for index, _match in source.line_matches(_JSON_PARSE_RE):
         line = source.lines[index]
-        if _JSON_DEEP_CLONE_RE.search(line):
+        if _JSON_DEEP_CLONE_RE.search(line) or _computed_json_roundtrip(
+            source, index, _match.start()
+        ):
             continue
         if _is_in_try_scope(source.code_lines, index + 1):
             continue

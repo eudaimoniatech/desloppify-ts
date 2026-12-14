@@ -635,3 +635,20 @@ def test_smell_matches_are_not_truncated(tmp_path):
     assert any_type["count"] == 90
     assert len(any_type["matches"]) == 90
     assert len({m["file"] for m in any_type["matches"]}) == 30
+
+
+def test_reassigned_callback_is_not_a_stub(tmp_path):
+    _write(
+        tmp_path,
+        "callbacks.js",
+        """
+function start() {
+    let finish = () => {};
+    new Promise(resolve => { finish = resolve; });
+    finish();
+}
+const genuinelyEmpty = () => {};
+""",
+    )
+    entries, _ = detect_smells(tmp_path)
+    assert next(e for e in entries if e["id"] == "stub_function")["count"] == 1

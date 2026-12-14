@@ -405,6 +405,28 @@ class TestJscpdReportPathMapping:
         entries = _parse_jscpd_report(report, project / "src")
         assert self._files(entries) == ["src/a.ts", "src/b.ts"]
 
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows extended-length paths")
+    def test_extended_windows_paths_with_vue_script(self, project):
+        _write_sources(project, "src/App.vue", "src/utils.js")
+        scan = project / "src"
+        report = _jscpd_report(
+            "\\\\?\\" + str(scan / "App.vue") + ":javascript",
+            "\\\\?\\" + str(scan / "utils.js"),
+        )
+        entries = _parse_jscpd_report(report, scan)
+        assert self._files(entries) == ["src/App.vue", "src/utils.js"]
+
+    @pytest.mark.parametrize(
+        "language,category",
+        [("css", "style"), ("html", "template"), ("javascript", "script")],
+    )
+    def test_component_block_category(self, project, language, category):
+        _write_sources(project, "a.vue", "b.vue")
+        report = _jscpd_report("a.vue:" + language, "b.vue:" + language)
+        report["duplicates"][0]["format"] = language
+        entries = _parse_jscpd_report(report, project)
+        assert entries[0]["category"] == category
+
     def test_windows_separators(self, project):
         _write_sources(project, "src/app/a.ts", "src/app/nested/b.ts")
         report = _jscpd_report("app\\a.ts", "app\\nested\\b.ts")

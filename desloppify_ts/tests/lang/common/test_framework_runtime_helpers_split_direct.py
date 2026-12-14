@@ -118,3 +118,16 @@ def test_shared_phase_helpers_cover_filtering_and_coverage_recording(
     shared_helpers_mod._record_detector_coverage(lang_runtime, full)
     shared_helpers_mod._record_detector_coverage(lang_runtime, reduced)
     assert lang_runtime.detector_coverage["unused"]["status"] == "reduced"
+
+
+def test_scoped_package_uses_local_tests_without_sibling_packages(tmp_path):
+    for package in ("client", "other"):
+        root = tmp_path / package
+        (root / "tests").mkdir(parents=True)
+        (root / "package.json").write_text("{}")
+        (root / "tests/unit.js").touch()
+    lang = SimpleNamespace(external_test_dirs=["tests"], test_file_extensions=[".js"])
+    files = shared_helpers_mod._find_external_test_files(
+        tmp_path / "client/src", lang, get_project_root_fn=lambda: tmp_path
+    )
+    assert files == {str(tmp_path / "client/tests/unit.js")}

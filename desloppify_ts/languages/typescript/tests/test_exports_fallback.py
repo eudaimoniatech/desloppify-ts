@@ -354,3 +354,41 @@ def test_shadcn_ui_kit_exports_are_library_api(project, monkeypatch):
     )
     entries, _total, _coverage = exports_mod.detect_dead_exports_result(project)
     assert [(e["file"], e["name"]) for e in entries] == [("src/lib.ts", "DEAD")]
+
+
+@needs_treesitter
+def test_external_script_loading_a_project_path(project, monkeypatch):
+    _write(
+        project,
+        {
+            "frontend/src/main.js": "import { run } from './lib.js'; run();",
+            "frontend/src/lib.js": "export function run() {}\nexport const meta = 1;\nexport const unused = 2;",
+            "frontend/scripts/catalog.mjs": (
+                "const m = await tools.load('frontend/src/lib.js'); use(m.meta);"
+            ),
+        },
+    )
+    entries = detect_dead_exports_fallback(project / "frontend/src")
+    assert [entry["name"] for entry in entries] == ["unused"]
+    findings = [
+        {"file": "frontend/src/lib.js", "name": name, "kind": "export"}
+        for name in ("meta", "unused")
+    ]
+    monkeypatch.setattr(
+        exports_mod, "detect_with_knip_result", lambda *a, **k: (findings, None)
+    )
+    entries, _, _ = exports_mod.detect_dead_exports_result(project / "frontend/src")
+    assert [entry["name"] for entry in entries] == ["unused"]
+
+
+@needs_treesitter
+def test_export_with_internal_reference_is_distinguished(project):
+    _write(
+        project,
+        {
+            "src/main.js": "import { run } from './lib.js'; run();",
+            "src/lib.js": "export const max = 10;\nexport function run() { return max; }",
+        },
+    )
+    entries = detect_dead_exports_fallback(project)
+    assert [(e["name"], e["local_reference"]) for e in entries] == [("max", True)]

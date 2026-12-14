@@ -70,3 +70,14 @@ def test_local_components_and_separate_packages_are_not_reported(tmp_path):
         },
     )
     assert _summaries(tmp_path, files) == []
+
+
+def test_distinct_features_can_export_the_same_verb(tmp_path):
+    files = _write(
+        tmp_path,
+        {
+            f"src/{domain}/api.ts": f"export function save({domain}) {{\n{_body(domain)}}}\n"
+            for domain in ("orders", "users", "assets")
+        },
+    )
+    assert not _summaries(tmp_path, files)
